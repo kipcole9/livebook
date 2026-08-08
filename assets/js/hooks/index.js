@@ -13,6 +13,7 @@ import ImageOutput from "./image_output";
 import JSView from "./js_view";
 import KeyboardControl from "./keyboard_control";
 import MarkdownRenderer from "./markdown_renderer";
+import Presentation from "./presentation";
 import ScrollOnUpdate from "./scroll_on_update";
 import Session from "./session";
 import TextareaAutosize from "./textarea_autosize";
@@ -39,6 +40,7 @@ export default {
   JSView,
   KeyboardControl,
   MarkdownRenderer,
+  Presentation,
   ScrollOnUpdate,
   Session,
   TextareaAutosize,

@@ -1,0 +1,163 @@
+defmodule LivebookWeb.PresentLive.SlidesTest do
+  use ExUnit.Case, async: true
+
+  alias Livebook.Notebook
+  alias LivebookWeb.PresentLive.Slides
+
+  defp notebook(sections) do
+    sections =
+      for {name, cells} <- sections do
+        %{Notebook.Section.new() | name: name, cells: cells}
+      end
+
+    %{Notebook.new() | name: "My talk", sections: sections}
+  end
+
+  defp markdown_cell(source), do: %{Notebook.Cell.new(:markdown) | source: source}
+  defp code_cell(source), do: %{Notebook.Cell.new(:code) | source: source}
+
+  test "builds a cover slide and one slide per section" do
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", []}, {"Two", []}]))
+
+    assert [
+             %{kind: :cover, title: "My talk", index: 0},
+             %{kind: :content, title: "One", index: 1},
+             %{kind: :content, title: "Two", index: 2}
+           ] = slides
+  end
+
+  test "markdown prose becomes speaker notes" do
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("Just some speaker script.")]}]))
+
+    assert [_cover, %{blocks: [], notes: "Just some speaker script."}] = slides
+  end
+
+  test "headings, images and tables are visible on the slide" do
+    source = """
+    ### A point
+
+    ![img](image.png)
+
+    | a | b |
+    |---|---|
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [heading, image, table], notes: ""}] = slides
+    assert heading == %{type: :markdown, source: "### A point"}
+    assert image.source =~ "![img]"
+    assert table.source =~ "| a | b |"
+  end
+
+  test "show promotes the next block and hide demotes it" do
+    source = """
+    <!-- show -->
+
+    * promoted bullet
+
+    <!-- hide -->
+
+    ![hidden](image.png)
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [%{source: "* promoted bullet"}], notes: notes}] = slides
+    assert notes =~ "![hidden]"
+  end
+
+  test "a slide comment starts a new slide within the section" do
+    source = """
+    ### First
+
+    <!-- slide -->
+
+    ### Second
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [
+             _cover,
+             %{title: "One", blocks: [%{source: "### First"}]},
+             %{title: nil, blocks: [%{source: "### Second"}]}
+           ] = slides
+  end
+
+  test "code cells are hidden with rich outputs by default" do
+    cell = code_cell("1 + 1")
+    {slides, outputs_mode} = Slides.build(notebook([{"One", [cell]}]))
+
+    assert [_cover, %{blocks: [%{type: :outputs, cell_id: cell_id}]}] = slides
+    assert cell_id == cell.id
+    assert outputs_mode == %{cell.id => :rich}
+  end
+
+  test "slide: code shows the code with all outputs" do
+    cell = code_cell("1 + 1")
+
+    {slides, outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- slide: code -->"), cell]}]))
+
+    assert [_cover, %{blocks: [code_block, %{type: :outputs}]}] = slides
+    assert code_block.source == "```elixir\n1 + 1\n```"
+    assert outputs_mode == %{cell.id => :all}
+  end
+
+  test "slide: output shows all outputs without the code" do
+    cell = code_cell("1 + 1")
+
+    {slides, outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- slide: output -->"), cell]}]))
+
+    assert [_cover, %{blocks: [%{type: :outputs}]}] = slides
+    assert outputs_mode == %{cell.id => :all}
+  end
+
+  test "hide suppresses outputs of the next code cell" do
+    cell = code_cell("Mix.install([])")
+
+    {slides, outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- hide -->"), cell]}]))
+
+    assert [_cover, %{blocks: []}] = slides
+    assert outputs_mode == %{cell.id => :none}
+  end
+
+  test "directive flags apply only to the next block" do
+    source = """
+    <!-- show -->
+
+    * promoted
+
+    not promoted
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [%{source: "* promoted"}], notes: "not promoted"}] = slides
+  end
+
+  test "fenced blocks in markdown cells stay intact and default to notes" do
+    source = """
+    ```text
+    ### not a heading
+    ```
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [], notes: notes}] = slides
+    assert notes =~ "```text"
+  end
+
+  test "an empty notebook still yields a cover slide" do
+    {slides, outputs_mode} = Slides.build(%{Notebook.new() | name: "Empty"})
+
+    assert [%{kind: :cover, title: "Empty", blocks: [], index: 0}] = slides
+    assert outputs_mode == %{}
+  end
+end

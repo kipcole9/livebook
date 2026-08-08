@@ -1042,7 +1042,7 @@ defmodule LivebookWeb.SessionLive.Render do
           class="flex flex-row-reverse sm:flex-col items-center justify-end p-2 sm:p-0 space-x-2 space-x-reverse sm:space-x-0 sm:space-y-2"
           data-el-notebook-indicators
         >
-          <.view_indicator />
+          <.view_indicator session_id={@session_id} />
           <.persistence_indicator
             mode={@mode}
             file={@file}
@@ -1100,6 +1100,12 @@ defmodule LivebookWeb.SessionLive.Render do
             <.remix_icon icon="settings-5-line" />
             <span>Custom</span>
           </button>
+        </.menu_item>
+        <.menu_item>
+          <a href={~p"/sessions/#{@session_id}/present"} target="_blank" role="menuitem">
+            <.remix_icon icon="projector-line" />
+            <span>Slides</span>
+          </a>
         </.menu_item>
       </.menu>
     </div>

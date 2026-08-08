@@ -137,6 +137,7 @@ defmodule LivebookWeb.Router do
       get "/sessions/:id/files/:name", SessionController, :show_file
       get "/sessions/:id/download/files/:name", SessionController, :download_file
       live "/sessions/:id/settings/custom-view", SessionLive, :custom_view_settings
+      live "/sessions/:id/present", PresentLive, :page
       live "/sessions/:id/*path_parts", SessionLive, :catch_all
     end
 
