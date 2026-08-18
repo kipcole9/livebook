@@ -65,6 +65,11 @@ defmodule LivebookWeb.PresentLive do
 
   @impl true
   def render(assigns) do
+    assigns =
+      assigns
+      |> assign(:logo_src, current_logo_src(assigns))
+      |> assign(:cover_info, current_cover_info(assigns))
+
     ~H"""
     <Layouts.app confirm_state={@confirm_state} flash={@flash}>
       <div
@@ -107,6 +112,28 @@ defmodule LivebookWeb.PresentLive do
             </div>
           </div>
         </div>
+        <div
+          :if={@cover_info != []}
+          class="absolute left-[8vw] bottom-[6vh] flex flex-col gap-0.5 text-left leading-snug"
+        >
+          <span
+            :for={{key, value} <- @cover_info}
+            class={[
+              if(key == :author,
+                do: "mb-1 text-2xl font-medium text-gray-700",
+                else: "text-lg text-gray-500"
+              )
+            ]}
+          >
+            {value}
+          </span>
+        </div>
+        <img
+          :if={@logo_src}
+          src={@logo_src}
+          alt=""
+          class="absolute top-[4vh] right-[4vw] h-[6vh] max-w-[20vw] object-contain pointer-events-none"
+        />
         <div
           :if={@show_notes}
           class="absolute inset-x-0 bottom-0 max-h-[40vh] overflow-y-auto border-t border-gray-200 bg-gray-50 px-[8vw] py-4"
@@ -200,6 +227,26 @@ defmodule LivebookWeb.PresentLive do
       <div data-content class="markdown" id={"#{@id}-content"} phx-update="ignore"></div>
     </div>
     """
+  end
+
+  @cover_info_order [:author, :byline, :event, :date]
+
+  defp current_cover_info(%{data_view: data_view, current_slide: current_slide}) do
+    case Enum.at(data_view.slides, current_slide) do
+      %{kind: :cover, cover_info: cover_info} ->
+        for key <- @cover_info_order, value = cover_info[key], do: {key, value}
+
+      _other ->
+        []
+    end
+  end
+
+  defp current_logo_src(%{data_view: data_view, current_slide: current_slide, session: session}) do
+    case Enum.at(data_view.slides, current_slide) do
+      %{logo: "files/" <> name} -> ~p"/sessions/#{session.id}/files/#{name}"
+      %{logo: "http" <> _rest = url} -> url
+      _other -> nil
+    end
   end
 
   defp current_notes(%{data_view: data_view, current_slide: current_slide}) do

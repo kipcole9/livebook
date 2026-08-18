@@ -216,6 +216,146 @@ defmodule LivebookWeb.PresentLive.SlidesTest do
     assert notes =~ "```text"
   end
 
+  test "a logo directive applies to the whole deck, including earlier slides" do
+    source = """
+    <!-- slide: logo files/logo.png -->
+
+    ### A point
+    """
+
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell(source)]}, {"Two", []}]))
+
+    assert [cover, one, two] = slides
+    assert cover.logo == "files/logo.png"
+    assert one.logo == "files/logo.png"
+    assert two.logo == "files/logo.png"
+  end
+
+  test "a later logo directive only affects the slides that follow it" do
+    source = """
+    <!-- slide: logo files/first.png -->
+    """
+
+    later = """
+    <!-- slide: logo files/second.png -->
+    """
+
+    {slides, _outputs_mode} =
+      Slides.build(
+        notebook([
+          {"One", [markdown_cell(source)]},
+          {"Two", [markdown_cell(later)]},
+          {"Three", []}
+        ])
+      )
+
+    assert [cover, one, two, three] = slides
+    assert cover.logo == "files/first.png"
+    assert one.logo == "files/first.png"
+    assert two.logo == "files/second.png"
+    assert three.logo == "files/second.png"
+  end
+
+  test "logo none drops the logo from the following slides" do
+    {slides, _outputs_mode} =
+      Slides.build(
+        notebook([
+          {"One", [markdown_cell("<!-- slide: logo files/logo.png -->")]},
+          {"Two", [markdown_cell("<!-- slide: logo none -->")]}
+        ])
+      )
+
+    assert [cover, one, two] = slides
+    assert cover.logo == "files/logo.png"
+    assert one.logo == "files/logo.png"
+    assert two.logo == nil
+  end
+
+  test "an http url is accepted as a logo and anything else is ignored" do
+    {slides, _outputs_mode} =
+      Slides.build(
+        notebook([{"One", [markdown_cell("<!-- slide: logo https://ex.com/l.png -->")]}])
+      )
+
+    assert [_cover, %{logo: "https://ex.com/l.png"}] = slides
+
+    for bad <- ["../secret.png", "files/nested/logo.png", "javascript:alert(1)"] do
+      {slides, _outputs_mode} =
+        Slides.build(notebook([{"One", [markdown_cell("<!-- slide: logo #{bad} -->")]}]))
+
+      assert [_cover, %{logo: nil}] = slides
+    end
+  end
+
+  test "notebooks without a logo directive carry no logo" do
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell("### A point")]}]))
+
+    assert Enum.all?(slides, &is_nil(&1.logo))
+  end
+
+  test "cover directives are collected onto the title slide" do
+    source = """
+    <!-- slide: author Kip Cole -->
+    <!-- slide: byline Maintainer of ex_cldr -->
+    <!-- slide: event ElixirConf AU 2026 -->
+    <!-- slide: date 14 September 2026 -->
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [cover, one] = slides
+
+    assert cover.cover_info == %{
+             author: "Kip Cole",
+             byline: "Maintainer of ex_cldr",
+             event: "ElixirConf AU 2026",
+             date: "14 September 2026"
+           }
+
+    assert one.cover_info == %{}
+  end
+
+  test "cover directives are all optional" do
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- slide: author Kip Cole -->")]}]))
+
+    assert [%{cover_info: %{author: "Kip Cole"}}, _one] = slides
+  end
+
+  test "cover directives are collected from any section" do
+    {slides, _outputs_mode} =
+      Slides.build(
+        notebook([
+          {"One", [markdown_cell("<!-- slide: author Kip Cole -->")]},
+          {"Two", [markdown_cell("<!-- slide: event ElixirConf AU 2026 -->")]}
+        ])
+      )
+
+    assert [%{cover_info: cover_info} | _rest] = slides
+    assert cover_info == %{author: "Kip Cole", event: "ElixirConf AU 2026"}
+  end
+
+  test "cover directives do not leave content on the slide or in the notes" do
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- slide: author Kip Cole -->")]}]))
+
+    assert [_cover, %{blocks: [], notes: ""}] = slides
+  end
+
+  test "an unknown cover directive is ignored" do
+    {slides, _outputs_mode} =
+      Slides.build(notebook([{"One", [markdown_cell("<!-- slide: sponsor Someone -->")]}]))
+
+    assert [%{cover_info: %{}}, _one] = slides
+  end
+
+  test "a notebook without cover directives has no cover info" do
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell("### A point")]}]))
+
+    assert [%{cover_info: %{}}, _one] = slides
+  end
+
   test "an empty notebook still yields a cover slide" do
     {slides, outputs_mode} = Slides.build(%{Notebook.new() | name: "Empty"})
 

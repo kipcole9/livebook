@@ -16,6 +16,16 @@ defmodule LivebookWeb.PresentLive.Slides do
   #     the slide and `<!-- hide -->` demotes it to the notes. A list
   #     whose items are separated by blank lines stays a single block
   #
+  #   * a `<!-- slide: logo files/logo.png -->` comment puts a logo in
+  #     the corner of every slide. The first declaration applies to the
+  #     whole deck, a later one changes the logo from that slide onwards
+  #     and `<!-- slide: logo none -->` drops it
+  #
+  #   * `<!-- slide: author -->`, `<!-- slide: byline -->`,
+  #     `<!-- slide: event -->` and `<!-- slide: date -->` carry free text
+  #     shown as a block on the title slide. All of them are optional and
+  #     they can be declared anywhere in the notebook
+  #
   #   * code cells are hidden by default and rich outputs (Kino widgets,
   #     images, markdown) are shown, following the intent of #475.
   #     `<!-- slide: code -->` shows the next code cell together with
@@ -35,10 +45,15 @@ defmodule LivebookWeb.PresentLive.Slides do
   Returns `{slides, outputs_mode}`, where `outputs_mode` maps the id of
   every referenced evaluable cell to `:rich`, `:all` or `:none`,
   describing which of its outputs should be rendered on the slide.
+
+  Each slide carries a `:logo` source, which is either a notebook file
+  entry path, an http(s) URL or `nil`. The cover slide additionally
+  carries `:cover_info`, a map with any of the `:author`, `:byline`,
+  `:event` and `:date` keys.
   """
   @spec build(Notebook.t()) :: {list(map()), %{String.t() => :rich | :all | :none}}
   def build(%Notebook{} = notebook) do
-    cover = new_slide(:cover, notebook.name)
+    cover = %{new_slide(:cover, notebook.name) | cover_info: cover_info(notebook)}
 
     {current, slides, outputs_mode, _flags} =
       for section <- notebook.sections,
@@ -52,14 +67,28 @@ defmodule LivebookWeb.PresentLive.Slides do
       [current | slides]
       |> Enum.reverse()
       |> Enum.map(&finish_slide/1)
+      |> backfill_logo()
       |> Enum.with_index()
       |> Enum.map(fn {slide, index} -> Map.put(slide, :index, index) end)
 
     {slides, outputs_mode}
   end
 
+  # A logo declared anywhere applies to the whole deck, so the first
+  # declaration is backfilled onto the slides that precede it. Later
+  # declarations only affect the slides that follow them.
+
+  defp backfill_logo(slides) do
+    {leading, rest} = Enum.split_while(slides, &is_nil(&1.logo))
+
+    case rest do
+      [%{logo: logo} | _] -> Enum.map(leading, &%{&1 | logo: logo}) ++ rest
+      [] -> slides
+    end
+  end
+
   defp apply_item({:section, section}, current, slides, outputs_mode, _flags) do
-    {new_slide(:content, section.name), [current | slides], outputs_mode, %{}}
+    {new_slide(:content, section.name, current.logo), [current | slides], outputs_mode, %{}}
   end
 
   defp apply_item(%Cell.Markdown{} = cell, current, slides, outputs_mode, flags) do
@@ -67,7 +96,13 @@ defmodule LivebookWeb.PresentLive.Slides do
     |> markdown_items()
     |> Enum.reduce({current, slides, outputs_mode, flags}, fn
       {:directive, :slide}, {current, slides, outputs_mode, _flags} ->
-        {new_slide(:content, nil), [current | slides], outputs_mode, %{}}
+        {new_slide(:content, nil, current.logo), [current | slides], outputs_mode, %{}}
+
+      {:directive, {:logo, source}}, {current, slides, outputs_mode, flags} ->
+        {%{current | logo: source}, slides, outputs_mode, flags}
+
+      {:directive, {:cover, _key, _value}}, accumulator ->
+        accumulator
 
       {:directive, directive}, {current, slides, outputs_mode, flags} ->
         {current, slides, outputs_mode, Map.put(flags, directive, true)}
@@ -125,8 +160,20 @@ defmodule LivebookWeb.PresentLive.Slides do
     {current, slides, outputs_mode, flags}
   end
 
-  defp new_slide(kind, title) do
-    %{kind: kind, title: title, blocks: [], notes: []}
+  defp new_slide(kind, title, logo \\ nil) do
+    %{kind: kind, title: title, blocks: [], notes: [], logo: logo, cover_info: %{}}
+  end
+
+  # Author, byline, event and date are deck level rather than positional,
+  # so they are collected up front and shown on the title slide wherever
+  # they happen to be declared.
+
+  defp cover_info(notebook) do
+    for section <- notebook.sections,
+        %Cell.Markdown{} = cell <- section.cells,
+        {:directive, {:cover, key, value}} <- markdown_items(cell.source),
+        into: %{},
+        do: {key, value}
   end
 
   defp add_block(slide, block), do: %{slide | blocks: [block | slide.blocks]}
@@ -277,9 +324,45 @@ defmodule LivebookWeb.PresentLive.Slides do
 
   defp directive(line) do
     case Regex.run(~r/^<!--\s*(.+?)\s*-->$/, line) do
-      [_, text] -> @directives[text]
+      [_, text] -> @directives[text] || parameterized_directive(text)
       nil -> nil
     end
+  end
+
+  # Directives that take a value. `<!-- slide: logo files/logo.png -->`
+  # sets the deck logo and `<!-- slide: logo none -->` clears it, while
+  # the cover directives carry free text shown on the title slide.
+
+  @cover_directives %{
+    "author" => :author,
+    "byline" => :byline,
+    "event" => :event,
+    "date" => :date
+  }
+
+  defp parameterized_directive(text) do
+    case Regex.run(~r/^slide:\s*([a-z]+)\s+(.+)$/, text) do
+      [_, "logo", source] -> logo_directive(source)
+      [_, name, value] -> cover_directive(name, value)
+      nil -> nil
+    end
+  end
+
+  defp logo_directive("none"), do: {:logo, nil}
+
+  defp logo_directive(source) do
+    if valid_logo_source?(source), do: {:logo, source}
+  end
+
+  defp cover_directive(name, value) do
+    case @cover_directives[name] do
+      nil -> nil
+      key -> {:cover, key, String.trim(value)}
+    end
+  end
+
+  defp valid_logo_source?(source) do
+    String.match?(source, ~r{^files/[^/\s]+$}) or String.match?(source, ~r{^https?://\S+$})
   end
 
   defp comment?(line) do

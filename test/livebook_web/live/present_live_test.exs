@@ -112,6 +112,70 @@ defmodule LivebookWeb.PresentLiveTest do
     assert render(view) =~ "Renamed talk"
   end
 
+  test "renders the deck logo on every slide", %{conn: conn} do
+    notebook = %{
+      Notebook.new()
+      | name: "Logo talk",
+        sections: [
+          %{
+            Notebook.Section.new()
+            | name: "Intro",
+              cells: [
+                %{Notebook.Cell.new(:markdown) | source: "<!-- slide: logo files/logo.png -->"}
+              ]
+          }
+        ]
+    }
+
+    {:ok, session} = Sessions.create_session(notebook: notebook)
+    on_exit(fn -> Session.close(session.pid) end)
+
+    {:ok, view, _} = live(conn, ~p"/sessions/#{session.id}/present")
+
+    logo = ~s{img[src="/sessions/#{session.id}/files/logo.png"]}
+    assert view |> element(logo) |> has_element?()
+
+    view |> element("#presentation") |> render_hook("keydown", %{"key" => "ArrowRight"})
+    assert view |> element(logo) |> has_element?()
+  end
+
+  test "shows cover info on the title slide only", %{conn: conn} do
+    notebook = %{
+      Notebook.new()
+      | name: "Cover talk",
+        sections: [
+          %{
+            Notebook.Section.new()
+            | name: "Intro",
+              cells: [
+                %{
+                  Notebook.Cell.new(:markdown)
+                  | source: """
+                    <!-- slide: author Kip Cole -->
+                    <!-- slide: event ElixirConf AU 2026 -->
+                    """
+                }
+              ]
+          }
+        ]
+    }
+
+    {:ok, session} = Sessions.create_session(notebook: notebook)
+    on_exit(fn -> Session.close(session.pid) end)
+
+    {:ok, view, _} = live(conn, ~p"/sessions/#{session.id}/present")
+
+    content = render(view)
+    assert content =~ "Kip Cole"
+    assert content =~ "ElixirConf AU 2026"
+
+    view |> element("#presentation") |> render_hook("keydown", %{"key" => "ArrowRight"})
+
+    content = render(view)
+    refute content =~ "Kip Cole"
+    refute content =~ "ElixirConf AU 2026"
+  end
+
   test "redirects when the session does not exist", %{conn: conn} do
     assert {:error, {:live_redirect, %{to: "/"}}} =
              live(conn, ~p"/sessions/nonexistent/present")
