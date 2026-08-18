@@ -52,11 +52,73 @@ defmodule LivebookWeb.PresentLive.SlidesTest do
     assert table.source =~ "| a | b |"
   end
 
+  test "bullet and numbered lists are visible on the slide" do
+    source = """
+    * one
+    * two
+
+    1. first
+    2. second
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [bullets, numbers], notes: ""}] = slides
+    assert bullets.source == "* one\n* two"
+    assert numbers.source == "1. first\n2. second"
+  end
+
+  test "a loose list stays in a single block" do
+    source = """
+    * one
+
+    * two
+
+      continuation of two
+
+    * three
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [list], notes: ""}] = slides
+    assert list.source == "* one\n\n* two\n\n  continuation of two\n\n* three"
+  end
+
+  test "a paragraph after a blank line ends the list block" do
+    source = """
+    * one
+    * two
+
+    Trailing script.
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [list], notes: "Trailing script."}] = slides
+    assert list.source == "* one\n* two"
+  end
+
+  test "hide demotes a list to the speaker notes" do
+    source = """
+    <!-- hide -->
+
+    * private reminder
+
+    * another one
+    """
+
+    {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
+
+    assert [_cover, %{blocks: [], notes: notes}] = slides
+    assert notes == "* private reminder\n\n* another one"
+  end
+
   test "show promotes the next block and hide demotes it" do
     source = """
     <!-- show -->
 
-    * promoted bullet
+    Promoted prose.
 
     <!-- hide -->
 
@@ -65,7 +127,7 @@ defmodule LivebookWeb.PresentLive.SlidesTest do
 
     {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
 
-    assert [_cover, %{blocks: [%{source: "* promoted bullet"}], notes: notes}] = slides
+    assert [_cover, %{blocks: [%{source: "Promoted prose."}], notes: notes}] = slides
     assert notes =~ "![hidden]"
   end
 
@@ -131,14 +193,14 @@ defmodule LivebookWeb.PresentLive.SlidesTest do
     source = """
     <!-- show -->
 
-    * promoted
+    promoted
 
     not promoted
     """
 
     {slides, _outputs_mode} = Slides.build(notebook([{"One", [markdown_cell(source)]}]))
 
-    assert [_cover, %{blocks: [%{source: "* promoted"}], notes: "not promoted"}] = slides
+    assert [_cover, %{blocks: [%{source: "promoted"}], notes: "not promoted"}] = slides
   end
 
   test "fenced blocks in markdown cells stay intact and default to notes" do

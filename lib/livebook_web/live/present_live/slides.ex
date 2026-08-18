@@ -10,10 +10,11 @@ defmodule LivebookWeb.PresentLive.Slides do
   #     comment inside a markdown cell starts an extra slide within
   #     the section
   #
-  #   * markdown body prose (paragraphs, lists, quotes) becomes speaker
-  #     notes. Headings, images and tables appear on the slide. A
-  #     `<!-- show -->` comment promotes the next block onto the slide
-  #     and `<!-- hide -->` demotes it to the notes
+  #   * markdown body prose (paragraphs, quotes) becomes speaker notes.
+  #     Headings, images, tables and bullet or numbered lists appear on
+  #     the slide. A `<!-- show -->` comment promotes the next block onto
+  #     the slide and `<!-- hide -->` demotes it to the notes. A list
+  #     whose items are separated by blank lines stays a single block
   #
   #   * code cells are hidden by default and rich outputs (Kino widgets,
   #     images, markdown) are shown, following the intent of #475.
@@ -76,7 +77,7 @@ defmodule LivebookWeb.PresentLive.Slides do
           cond do
             flags[:hide] -> false
             flags[:show] -> true
-            type in [:heading, :image, :table] -> true
+            type in [:heading, :image, :table, :list] -> true
             true -> false
           end
 
@@ -178,7 +179,11 @@ defmodule LivebookWeb.PresentLive.Slides do
         scan(rest, block, flush(block, items))
 
       trimmed == "" ->
-        scan(rest, [], flush(block, items))
+        if list_continues?(block, rest) do
+          scan(rest, [line | block], items)
+        else
+          scan(rest, [], flush(block, items))
+        end
 
       true ->
         scan(rest, [line | block], items)
@@ -209,9 +214,47 @@ defmodule LivebookWeb.PresentLive.Slides do
       String.match?(source, ~r/\A\s*(!\[[^\]]*\]\([^)]*\)\s*)+\z/) -> :image
       String.starts_with?(first_line, "|") -> :table
       String.starts_with?(first_line, "#") -> :heading
+      list_marker(first_line) -> :list
       true -> :prose
     end
   end
+
+  # A blank line does not end a list block while the list continues after
+  # it, so that loose lists (items separated by blank lines) stay in a
+  # single block and can be promoted as a whole.
+
+  defp list_continues?([], _rest), do: false
+
+  defp list_continues?(block, rest) do
+    case block |> List.last() |> list_marker() do
+      nil -> false
+      marker -> rest |> Enum.drop_while(&(String.trim(&1) == "")) |> resumes_list?(marker)
+    end
+  end
+
+  defp resumes_list?([], _marker), do: false
+
+  defp resumes_list?([line | _rest], marker) do
+    trimmed = String.trim(line)
+
+    cond do
+      directive(trimmed) -> false
+      comment?(trimmed) -> false
+      fence_marker(line) -> false
+      indented?(line) -> true
+      true -> list_marker(line) == marker
+    end
+  end
+
+  defp list_marker(line) do
+    cond do
+      String.match?(line, ~r/^\s*[-*+]\s+/) -> :bullet
+      String.match?(line, ~r/^\s*\d+[.)]\s+/) -> :ordered
+      true -> nil
+    end
+  end
+
+  defp indented?(line), do: String.match?(line, ~r/^(\t| {2,})\S/)
 
   defp fence_marker(line) do
     case Regex.run(~r/^(`{3,})\w*\s*$/, String.trim(line)) do
